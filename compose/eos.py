@@ -713,6 +713,12 @@ class Table:
         """
         Create a new table in which yq is set by beta equilibrium
 
+        method : "min" / "interp" solve mu_l = 0 (see utils.find_beta_eq);
+                 "fmin" minimizes the free energy per baryon over yq, which
+                 keeps the 1D table thermodynamically consistent;
+                 "fmin1": node argmin k refined by the parabola on k-1,k,k+1;
+                 "fmin2": node argmin only
+
         Remark the new table will be invalidated
         """
         from .utils import find_beta_eq
@@ -727,11 +733,45 @@ class Table:
             return out
 
         yq_eq = np.zeros((self.nb.shape[0], 1, self.t.shape[0]), dtype=self.dtype)
-        for inb in range(len(self.nb)):
-            for it in range(len(self.t)):
-                # This is divided by the neutron mass, but it does not matter
-                mu_l = self.thermo["Q5"]
-                yq_eq[inb, 0, it] = find_beta_eq(self.yq, mu_l[inb, :, it], method=method)
+        if method == "fmin1":
+            # This is a variational method to compute yq_eq. Instead of solving
+            # mu_l=0, we find the global minimum of f and interpolate f against 
+            # (yq[k-1],f[k-1]), (yq[k], f[k]), and (yq[k+1],f[k+1]). Then we 
+            # clip the domain to [yq[k-1], y[k+1]] and find the vertex of the 
+            # yq-parabola and return it as our minimum.
+
+            def find_beta_eq_fmin(yq, f_per_b):
+                k = int(np.argmin(f_per_b))
+                if k == 0 or k == len(yq) - 1:
+                    return yq[k]
+                a, b, _ = np.polyfit(yq[k - 1:k + 2], f_per_b[k - 1:k + 2], 2)
+                return float(np.clip(-b / (2 * a), yq[k - 1], yq[k + 1]))
+
+            for inb in range(len(self.nb)):
+                for it in range(len(self.t)):
+                    yq_eq[inb, 0, it] = find_beta_eq_fmin(
+                        self.yq, self.thermo["Q6"][inb, :, it])
+
+        elif method == "fmin2":
+            # This is a variational method to compute yq_eq. Instead of solving
+            # mu_l=0, we find the global minimum of f and interpolate f against 
+            # (yq[k-1],f[k-1]), (yq[k], f[k]), and (yq[k+1],f[k+1]). Then we 
+            # clip the domain to [yq[k-1], y[k+1]] and find the vertex of the 
+            # yq-parabola and return it as our minimum.
+            def find_beta_eq_fmin(yq, f_per_b):
+                k = int(np.argmin(f_per_b))
+                return yq[k]
+
+            for inb in range(len(self.nb)):
+                for it in range(len(self.t)):
+                    yq_eq[inb, 0, it] = find_beta_eq_fmin(
+                        self.yq, self.thermo["Q6"][inb, :, it])
+        else:
+            for inb in range(len(self.nb)):
+                for it in range(len(self.t)):
+                    # This is divided by the neutron mass, but it does not matter
+                    mu_l = self.thermo["Q5"]
+                    yq_eq[inb, 0, it] = find_beta_eq(self.yq, mu_l[inb, :, it], method=method)
 
         eos = self.copy(copy_data=False)
         eos.yq = np.zeros(1, dtype=self.dtype)
